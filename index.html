@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseGate — Webhook Router & Retry Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Header -->
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-5">
+      <div class="flex items-center gap-3">
+        <div class="h-10 w-10 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 font-bold text-lg">
+          PG
+        </div>
+        <div>
+          <h1 class="text-2xl font-bold tracking-tight text-white">PulseGate</h1>
+          <p class="text-sm text-slate-400">Webhook Router, Retry Queue &amp; Live Log Dashboard</p>
+        </div>
+      </div>
+
+      <div id="sseBadge" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-950/70 text-amber-300 border border-amber-700/60 self-start sm:self-auto">
+        <span id="sseDot" class="h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>
+        <span id="sseText">Reconnecting...</span>
+      </div>
+    </header>
+
+    <!-- 4 Stat Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <p class="text-xs font-medium uppercase tracking-wider text-slate-400">Total</p>
+        <p id="statTotal" class="mt-2 text-3xl font-bold text-white tabular-nums">0</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <p class="text-xs font-medium uppercase tracking-wider text-emerald-400">Delivered</p>
+        <p id="statDelivered" class="mt-2 text-3xl font-bold text-emerald-400 tabular-nums">0</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <p class="text-xs font-medium uppercase tracking-wider text-amber-400">Retrying</p>
+        <p id="statRetrying" class="mt-2 text-3xl font-bold text-amber-400 tabular-nums">0</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <p class="text-xs font-medium uppercase tracking-wider text-rose-400">Dead Letter</p>
+        <p id="statDeadLetter" class="mt-2 text-3xl font-bold text-rose-400 tabular-nums">0</p>
+      </div>
+    </section>
+
+    <!-- Dispatch Form & Upstream Targets -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Dispatch Event Form -->
+      <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-semibold text-white">Dispatch Webhook Event</h2>
+          <div class="flex items-center gap-1.5 text-xs">
+            <button type="button" data-preset="order.created"
+              class="preset-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+              order.created
+            </button>
+            <button type="button" data-preset="payment.failed"
+              class="preset-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+              payment.failed
+            </button>
+            <button type="button" data-preset="user.signup"
+              class="preset-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+              user.signup
+            </button>
+          </div>
+        </div>
+
+        <form id="dispatchForm" class="space-y-3">
+          <div>
+            <label for="eventTypeInput" class="block text-xs font-medium text-slate-300 mb-1">Event Type</label>
+            <input id="eventTypeInput" type="text" required value="order.created"
+              placeholder="e.g. order.created"
+              class="w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none px-3 py-2 text-sm text-white" />
+          </div>
+          <div>
+            <label for="payloadInput" class="block text-xs font-medium text-slate-300 mb-1">JSON Payload</label>
+            <textarea id="payloadInput" rows="3" required
+              class="w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none px-3 py-2 text-xs font-mono text-slate-200">{"order_id": "ord_1042", "amount": 99.5, "currency": "USD"}</textarea>
+          </div>
+          <div class="flex items-center justify-between gap-3">
+            <p id="formFeedback" class="text-xs text-rose-400 min-h-[1rem]"></p>
+            <button type="submit" id="dispatchBtn"
+              class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-sm font-medium text-white transition">
+              Dispatch Event
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Upstream Targets -->
+      <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-semibold text-white">Upstream Targets</h2>
+          <span class="text-xs text-slate-400">Round-robin routing</span>
+        </div>
+        <div id="targetsList" class="space-y-3"></div>
+      </div>
+    </section>
+
+    <!-- Events Queue & Live Logs -->
+    <section class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+      <!-- Events Queue Table -->
+      <div class="xl:col-span-7 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+        <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+          <h2 class="text-base font-semibold text-white">Events Queue</h2>
+          <span class="text-xs text-slate-400">Latest 30 events</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-800/70 text-xs uppercase text-slate-400">
+              <tr>
+                <th class="px-4 py-2.5">ID</th>
+                <th class="px-4 py-2.5">Event</th>
+                <th class="px-4 py-2.5">Target</th>
+                <th class="px-4 py-2.5">Attempts</th>
+                <th class="px-4 py-2.5">Status</th>
+                <th class="px-4 py-2.5">Updated</th>
+                <th class="px-4 py-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="eventsBody" class="divide-y divide-slate-800/80">
+              <tr>
+                <td colspan="7" class="px-4 py-8 text-center text-sm text-slate-500">Waiting for events...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Live Delivery Logs Feed -->
+      <div class="xl:col-span-5 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+        <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+          <h2 class="text-base font-semibold text-white">Live Delivery Logs</h2>
+          <span class="text-xs text-slate-400">Latest 20 attempts</span>
+        </div>
+        <div id="logsFeed" class="divide-y divide-slate-800/80 max-h-[34rem] overflow-y-auto">
+          <div class="px-5 py-8 text-center text-sm text-slate-500">No delivery attempts yet.</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const PRESET_PAYLOADS = {
+      "order.created": { order_id: "ord_1042", amount: 99.5, currency: "USD" },
+      "payment.failed": { invoice_id: "inv_883", reason: "insufficient_funds", retryable: true },
+      "user.signup": { user_id: "usr_519", plan: "pro", region: "us-east-1" }
+    };
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function formatTime(isoString) {
+      if (!isoString) return "—";
+      const date = new Date(isoString);
+      return Number.isNaN(date.getTime()) ? escapeHtml(isoString) : date.toLocaleTimeString();
+    }
+
+    function statusBadge(status) {
+      const styles = {
+        pending: "bg-slate-800 text-slate-300 border-slate-700",
+        retrying: "bg-amber-950/80 text-amber-300 border-amber-700/60",
+        delivered: "bg-emerald-950/80 text-emerald-300 border-emerald-700/60",
+        dead_letter: "bg-rose-950/80 text-rose-300 border-rose-700/60"
+      };
+      const cls = styles[status] || styles.pending;
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${cls}">${escapeHtml(status)}</span>`;
+    }
+
+    function setSseState(connected) {
+      const badge = document.getElementById("sseBadge");
+      const dot = document.getElementById("sseDot");
+      const text = document.getElementById("sseText");
+      if (connected) {
+        badge.className = "inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-950/80 text-emerald-300 border border-emerald-700/60 self-start sm:self-auto";
+        dot.className = "h-2 w-2 rounded-full bg-emerald-400 animate-pulse";
+        text.textContent = "SSE Live";
+      } else {
+        badge.className = "inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-950/70 text-amber-300 border border-amber-700/60 self-start sm:self-auto";
+        dot.className = "h-2 w-2 rounded-full bg-amber-400 animate-pulse";
+        text.textContent = "Reconnecting...";
+      }
+    }
+
+    function renderSnapshot(data) {
+      const stats = data.stats || {};
+      document.getElementById("statTotal").textContent = stats.total ?? 0;
+      document.getElementById("statDelivered").textContent = stats.delivered ?? 0;
+      document.getElementById("statRetrying").textContent = stats.retrying ?? 0;
+      document.getElementById("statDeadLetter").textContent = stats.dead_letter ?? 0;
+
+      renderTargets(data.targets || []);
+      renderEvents(data.events || []);
+      renderLogs(data.logs || []);
+    }
+
+    function renderTargets(targets) {
+      const container = document.getElementById("targetsList");
+      if (!targets.length) {
+        container.innerHTML = `<p class="text-sm text-slate-500">No targets configured.</p>`;
+        return;
+      }
+      container.innerHTML = targets.map(t => {
+        const isHealthy = Boolean(t.healthy);
+        const failPct = Math.round((t.fail_rate || 0) * 100);
+        return `
+          <div class="flex items-center justify-between gap-3 p-3 rounded-lg bg-slate-950 border border-slate-800">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="font-medium text-sm text-white">${escapeHtml(t.name)}</span>
+                <span class="px-1.5 py-0.5 rounded text-[11px] bg-slate-800 text-slate-300">${escapeHtml(t.role)}</span>
+                <span class="px-1.5 py-0.5 rounded text-[11px] font-medium ${
+                  isHealthy
+                    ? "bg-emerald-950/80 text-emerald-300 border border-emerald-700/60"
+                    : "bg-rose-950/80 text-rose-300 border border-rose-700/60"
+                }">${isHealthy ? "Healthy" : "Down"}</span>
+              </div>
+              <p class="text-xs text-slate-400 mt-1">Simulated fail rate: ${failPct}%</p>
+            </div>
+            <button type="button" onclick="toggleTarget('${escapeHtml(t.id)}', ${!isHealthy})"
+              class="shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+                isHealthy
+                  ? "bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border-rose-800/70"
+                  : "bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-300 border-emerald-800/70"
+              }">
+              ${isHealthy ? "Mark Down" : "Mark Healthy"}
+            </button>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderEvents(events) {
+      const tbody = document.getElementById("eventsBody");
+      if (!events.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" class="px-4 py-8 text-center text-sm text-slate-500">No events dispatched yet.</td>
+          </tr>
+        `;
+        return;
+      }
+      tbody.innerHTML = events.map(ev => {
+        const payloadPreview = typeof ev.payload === "string" ? ev.payload : JSON.stringify(ev.payload);
+        const replayBtn = ev.status === "dead_letter"
+          ? `<button type="button" onclick="replayEvent('${escapeHtml(ev.id)}')"
+               class="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition">
+               Replay
+             </button>`
+          : `<span class="text-xs text-slate-600">—</span>`;
+
+        return `
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="px-4 py-2.5 font-mono text-xs text-slate-400 whitespace-nowrap">${escapeHtml(ev.id)}</td>
+            <td class="px-4 py-2.5 max-w-[14rem]">
+              <div class="font-medium text-slate-100 truncate">${escapeHtml(ev.event_type)}</div>
+              <div class="font-mono text-[11px] text-slate-500 truncate" title="${escapeHtml(payloadPreview)}">${escapeHtml(payloadPreview)}</div>
+            </td>
+            <td class="px-4 py-2.5 text-xs text-slate-300 whitespace-nowrap">${escapeHtml(ev.target_name || "Queued")}</td>
+            <td class="px-4 py-2.5 font-mono text-xs text-slate-300 whitespace-nowrap">${ev.attempts}/${ev.max_attempts}</td>
+            <td class="px-4 py-2.5 whitespace-nowrap">${statusBadge(ev.status)}</td>
+            <td class="px-4 py-2.5 text-xs text-slate-400 whitespace-nowrap">
+              <div>${formatTime(ev.updated_at)}</div>
+              ${ev.last_error ? `<div class="text-[11px] text-rose-400">${escapeHtml(ev.last_error)}</div>` : ""}
+            </td>
+            <td class="px-4 py-2.5 text-right whitespace-nowrap">${replayBtn}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderLogs(logs) {
+      const feed = document.getElementById("logsFeed");
+      if (!logs.length) {
+        feed.innerHTML = `<div class="px-5 py-8 text-center text-sm text-slate-500">No delivery attempts yet.</div>`;
+        return;
+      }
+      feed.innerHTML = logs.map(log => {
+        const ok = log.outcome === "200 OK";
+        return `
+          <div class="px-5 py-3 flex items-center justify-between gap-3 text-xs hover:bg-slate-800/30 transition">
+            <div class="min-w-0 space-y-0.5">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-mono text-slate-400">${escapeHtml(log.event_id)}</span>
+                <span class="text-slate-600">&rarr;</span>
+                <span class="font-medium text-slate-200">${escapeHtml(log.target_name)}</span>
+                <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">Attempt #${log.attempt}</span>
+              </div>
+              <p class="text-[11px] text-slate-500">${formatTime(log.created_at)}</p>
+            </div>
+            <div class="text-right shrink-0 space-y-0.5">
+              <span class="inline-block px-2 py-0.5 rounded font-medium ${
+                ok ? "bg-emerald-950/80 text-emerald-300 border border-emerald-700/60"
+                   : "bg-rose-950/80 text-rose-300 border border-rose-700/60"
+              }">${escapeHtml(log.outcome)}</span>
+              <p class="font-mono text-[11px] text-slate-400">${log.latency_ms} ms</p>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function toggleTarget(targetId, healthy) {
+      await fetch(`/api/targets/${encodeURIComponent(targetId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ healthy })
+      });
+    }
+
+    async function replayEvent(eventId) {
+      await fetch(`/api/events/${encodeURIComponent(eventId)}/replay`, {
+        method: "POST"
+      });
+    }
+
+    document.querySelectorAll(".preset-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const preset = btn.dataset.preset;
+        document.getElementById("eventTypeInput").value = preset;
+        document.getElementById("payloadInput").value = JSON.stringify(PRESET_PAYLOADS[preset] || {});
+        document.getElementById("formFeedback").textContent = "";
+      });
+    });
+
+    document.getElementById("dispatchForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const feedback = document.getElementById("formFeedback");
+      const eventType = document.getElementById("eventTypeInput").value.trim();
+      const rawPayload = document.getElementById("payloadInput").value.trim();
+
+      if (!eventType) {
+        feedback.textContent = "Event type is required.";
+        return;
+      }
+
+      let parsedPayload;
+      try {
+        parsedPayload = rawPayload ? JSON.parse(rawPayload) : {};
+      } catch (err) {
+        feedback.textContent = "Payload must be valid JSON.";
+        return;
+      }
+
+      feedback.textContent = "";
+      const res = await fetch("/api/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event_type: eventType, payload: parsedPayload })
+      });
+
+      if (!res.ok) {
+        feedback.textContent = `Dispatch failed (${res.status}).`;
+      }
+    });
+
+    function connectStream() {
+      const source = new EventSource("/api/stream");
+      source.onopen = () => setSseState(true);
+      source.onmessage = (event) => {
+        setSseState(true);
+        try {
+          const snapshot = JSON.parse(event.data);
+          renderSnapshot(snapshot);
+        } catch (err) {
+          console.error("Failed to parse SSE snapshot", err);
+        }
+      };
+      source.onerror = () => {
+        setSseState(false);
+      };
+    }
+
+    connectStream();
+  </script>
+</body>
+</html>
